@@ -123,18 +123,22 @@ export async function syncNow(): Promise<void> {
   }
 }
 
-export function saveTransaction(tx: Transaksi): void {
+/** Menyimpan satu atau banyak transaksi dalam satu perubahan state. */
+export function saveTransactions(list: Transaksi[]): void {
   const now = new Date().toISOString()
+  const ids = new Set(list.map(tx => tx.id))
   if (state.demo) {
     const server = state.server ?? EMPTY
-    const existing = server.transaksi.find(t => t.id === tx.id)
-    const saved = { ...tx, dibuat: existing?.dibuat || now, diubah: now }
-    setState({ server: { ...server, transaksi: [...server.transaksi.filter(t => t.id !== tx.id), saved] } })
+    const createdAt = new Map(server.transaksi.map(t => [t.id, t.dibuat]))
+    const saved = list.map(tx => ({ ...tx, dibuat: createdAt.get(tx.id) || now, diubah: now }))
+    setState({ server: { ...server, transaksi: [...server.transaksi.filter(t => !ids.has(t.id)), ...saved] } })
     return
   }
-  const queued: Transaksi = { ...tx, dibuat: tx.dibuat || now, diubah: now }
-  const others = state.antrean.filter(op => !(op.op === 'upsert' && op.tx.id === tx.id))
-  setState({ antrean: [...others, { qid: newId(), op: 'upsert', tx: queued }] })
+  const queued = list.map((tx): Operasi => ({
+    qid: newId(), op: 'upsert', tx: { ...tx, dibuat: tx.dibuat || now, diubah: now },
+  }))
+  const others = state.antrean.filter(op => !(op.op === 'upsert' && ids.has(op.tx.id)))
+  setState({ antrean: [...others, ...queued] })
   scheduleSync()
 }
 

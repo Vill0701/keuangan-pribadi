@@ -3,25 +3,26 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Akun, DataKeuangan, Transaksi } from '../types.ts'
 import { isLiquid } from '../lib/calc.ts'
-import { addDays, formatNumber, formatRupiah, shortDayLabel, todayIso } from '../lib/format.ts'
-import { load, newId, save } from '../lib/storage.ts'
-import { suggestTarget, type History, type Target, type View } from '../lib/suggest.ts'
-
-type Mode = View | 'transfer'
+import {
+  buildTransaction, defaultAccount, isBlankRow, LAST_ACCOUNT_KEY, MAX_DIGITS, MODES, type BatchRow, type Mode,
+} from '../lib/entry.ts'
+import { formatNumber, formatRupiah, todayIso } from '../lib/format.ts'
+import { newId, save } from '../lib/storage.ts'
+import { suggestTarget, type History, type Target } from '../lib/suggest.ts'
+import { BatchForm } from './BatchForm.tsx'
+import { DateChip } from './DateChip.tsx'
 
 interface Props {
   data: DataKeuangan
   history: History
   initial: Transaksi | null
   onSave: (tx: Transaksi) => void
+  onSaveMany: (list: Transaksi[]) => void
   onDelete: (id: string) => void
   onClose: () => void
 }
 
-const MAX_DIGITS = 12
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'back']
-const OTHER_DATE = 'lainnya'
-const RECENT_DAYS = 7
 
 const byOrder = (a: Akun, b: Akun) => a.urutan - b.urutan
 const sameTarget = (a: Target | null, b: Target) => Boolean(a) && a?.kind === b.kind && a?.nama === b.nama
@@ -35,9 +36,7 @@ interface InitialValues {
 }
 
 function initialValues(data: DataKeuangan, initial: Transaksi | null, liquid: Akun[]): InitialValues {
-  const saved = load<string>('kp.akunTerakhir.keluar', '')
-  const lastAccount = liquid.some(a => a.nama === saved) ? saved : liquid[0]?.nama ?? ''
-  const blank = { target: null, account: lastAccount, from: liquid[0]?.nama ?? '', to: '' }
+  const blank = { target: null, account: defaultAccount('keluar', liquid), from: liquid[0]?.nama ?? '', to: '' }
   if (!initial) return { mode: 'keluar', ...blank }
   if (initial.tipe !== 'transfer') {
     return { ...blank, mode: initial.tipe, target: { kind: 'kategori', nama: initial.kategori }, account: initial.akun }
@@ -52,13 +51,11 @@ function initialValues(data: DataKeuangan, initial: Transaksi | null, liquid: Ak
   return { ...blank, mode: 'transfer', from: initial.akun, to: initial.akun_tujuan }
 }
 
-export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: Props) {
+export function AddSheet({ data, history, initial, onSave, onSaveMany, onDelete, onClose }: Props) {
   const active = useMemo(() => data.akun.filter(a => a.aktif).sort(byOrder), [data.akun])
   const liquid = useMemo(() => active.filter(isLiquid), [active])
   const people = useMemo(() => active.filter(a => a.jenis === 'orang'), [active])
   const transferable = useMemo(() => active.filter(a => a.jenis !== 'orang'), [active])
-  const today = todayIso()
-  const recentDates = useMemo(() => Array.from({ length: RECENT_DAYS }, (_, i) => addDays(today, -i)), [today])
 
   const [start] = useState(() => initialValues(data, initial, liquid))
   const [mode, setMode] = useState<Mode>(start.mode)
@@ -68,10 +65,10 @@ export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: 
   const [account, setAccount] = useState(start.account)
   const [from, setFrom] = useState(start.from)
   const [to, setTo] = useState(start.to)
-  const [date, setDate] = useState(initial?.tanggal ?? today)
-  const [pickAnyDate, setPickAnyDate] = useState(() => !recentDates.includes(initial?.tanggal ?? today))
+  const [date, setDate] = useState(initial?.tanggal ?? todayIso())
   const [description, setDescription] = useState(initial?.keterangan ?? '')
   const [error, setError] = useState('')
+  const [rows, setRows] = useState<BatchRow[] | null>(null) // null = mode satuan
   const sheetRef = useRef<HTMLDivElement>(null)
 
   // Selama pengguna belum memilih sendiri, kategori ditebak dari keterangan.
@@ -105,10 +102,7 @@ export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: 
     setMode(next)
     setChosen(null)
     setError('')
-    if (next !== 'transfer') {
-      const saved = load<string>(`kp.akunTerakhir.${next}`, '')
-      if (liquid.some(a => a.nama === saved)) setAccount(saved)
-    }
+    if (next !== 'transfer') setAccount(defaultAccount(next, liquid))
   }
 
   function pick(next: Target) {
@@ -117,35 +111,51 @@ export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: 
   }
 
   function submit() {
-    if (!(amount > 0)) return setError('Isi nominalnya dulu')
-    const base = {
-      id: initial?.id ?? newId(),
-      tanggal: date,
-      nominal: amount,
-      keterangan: description.trim(),
-      sumber: initial?.sumber || 'manual',
-      dibuat: initial?.dibuat ?? '',
-      diubah: '',
-    }
-    if (mode === 'transfer') {
-      if (!from || !to) return setError('Pilih akun asal dan tujuan')
-      if (from === to) return setError('Akun asal dan tujuan tidak boleh sama')
-      return onSave({ ...base, tipe: 'transfer', akun: from, akun_tujuan: to, kategori: '' })
-    }
-    if (!target) return setError('Pilih kategori atau orang')
-    if (!account) return setError('Pilih akun')
-    save(`kp.akunTerakhir.${mode}`, account)
-    if (target.kind === 'orang') {
-      return onSave(mode === 'keluar'
-        ? { ...base, tipe: 'transfer', akun: account, akun_tujuan: target.nama, kategori: '' }
-        : { ...base, tipe: 'transfer', akun: target.nama, akun_tujuan: account, kategori: '' })
-    }
-    onSave({ ...base, tipe: mode, akun: account, akun_tujuan: '', kategori: target.nama })
+    const result = buildTransaction(
+      mode === 'transfer' ? { mode, amount, target: null, account: from, to } : { mode, amount, target, account, to: '' },
+      {
+        id: initial?.id ?? newId(),
+        tanggal: date,
+        keterangan: description,
+        sumber: initial?.sumber || 'manual',
+        dibuat: initial?.dibuat ?? '',
+      },
+    )
+    if (typeof result === 'string') return setError(result)
+    if (mode !== 'transfer') save(LAST_ACCOUNT_KEY + mode, account)
+    onSave(result)
+  }
+
+  // Isian satuan yang belum disimpan ikut pindah ke baris pertama, jadi tidak ada yang hilang.
+  function openBatch() {
+    setRows([{
+      id: newId(), mode, digits, description, chosen, account: mode === 'transfer' ? from : account,
+      to: mode === 'transfer' ? to : '',
+    }])
+    setDigits('')
+    setDescription('')
+    setChosen(null)
+    setTo('')
+    setError('')
+  }
+
+  function confirmDiscard(): boolean {
+    const count = rows?.filter(r => !isBlankRow(r)).length ?? 0
+    return !count || window.confirm(`Buang ${count} baris yang belum disimpan?`)
+  }
+
+  function closeBatch() {
+    if (rows && confirmDiscard()) setRows(null)
+  }
+
+  function requestClose() {
+    if (confirmDiscard()) onClose()
   }
 
   // Keyboard laptop: angka & Backspace untuk nominal, Enter untuk simpan, Esc untuk tutup.
   function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') return onClose()
+    if (e.key === 'Escape') return requestClose()
+    if (rows) return
     const inField = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement
     if (inField && e.key !== 'Enter') return
     if (e.key === 'Enter' && (e.target instanceof HTMLButtonElement || e.target instanceof HTMLSelectElement)) return
@@ -156,17 +166,22 @@ export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: 
     e.preventDefault()
   }
 
-  const categories = data.kategori
-    .filter(k => k.aktif && k.tipe === (mode === 'masuk' ? 'masuk' : 'keluar'))
+  const categoriesFor = (m: Mode) => data.kategori
+    .filter(k => k.aktif && k.tipe === (m === 'masuk' ? 'masuk' : 'keluar'))
     .sort((a, b) => a.urutan - b.urutan)
 
   return (
-    <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && requestClose()}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label="Catat transaksi" tabIndex={-1}
         ref={sheetRef} onKeyDown={handleKeyDown}>
         <div className="sheet-header">
-          <button type="button" className="btn-text" onClick={onClose}>Batal</button>
-          <h2>{initial ? 'Ubah transaksi' : 'Catat'}</h2>
+          <button type="button" className="btn-text" onClick={requestClose}>Batal</button>
+          {initial ? <h2>Ubah transaksi</h2> : (
+            <div className="segmented two" role="group" aria-label="Cara mencatat">
+              <button type="button" aria-pressed={!rows} onClick={closeBatch}>Satuan</button>
+              <button type="button" aria-pressed={Boolean(rows)} onClick={() => !rows && openBatch()}>Banyak</button>
+            </div>
+          )}
           <span className="end">
             {initial && (
               <button type="button" className="btn-text danger"
@@ -175,11 +190,13 @@ export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: 
           </span>
         </div>
 
+        {rows ? (
+          <BatchForm data={data} history={history} rows={rows} onRowsChange={setRows} date={date} onDateChange={setDate}
+            liquid={liquid} people={people} transferable={transferable} categoriesFor={categoriesFor} onSave={onSaveMany} />
+        ) : (<>
         <div className="segmented" role="group" aria-label="Jenis transaksi">
-          {(['keluar', 'masuk', 'transfer'] as Mode[]).map(m => (
-            <button key={m} type="button" aria-pressed={mode === m} onClick={() => changeMode(m)}>
-              {m === 'keluar' ? 'Keluar' : m === 'masuk' ? 'Masuk' : 'Transfer'}
-            </button>
+          {MODES.map(m => (
+            <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => changeMode(m.id)}>{m.label}</button>
           ))}
         </div>
 
@@ -213,20 +230,7 @@ export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: 
               </select>
             </label>
           )}
-          <label className="meta-chip">
-            <span aria-hidden="true">📅</span>
-            <span className="visually-hidden">Tanggal</span>
-            {pickAnyDate ? (
-              <input type="date" value={date} onChange={e => e.target.value && setDate(e.target.value)} />
-            ) : (
-              <select value={date} onChange={e => (e.target.value === OTHER_DATE ? setPickAnyDate(true) : setDate(e.target.value))}>
-                {recentDates.map((iso, i) => (
-                  <option key={iso} value={iso}>{i === 0 ? 'Hari ini' : i === 1 ? 'Kemarin' : shortDayLabel(iso)}</option>
-                ))}
-                <option value={OTHER_DATE}>Tanggal lain…</option>
-              </select>
-            )}
-          </label>
+          <DateChip value={date} onChange={setDate} />
         </div>
 
         <div className="sheet-body">
@@ -243,7 +247,7 @@ export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: 
                 {!chosen && suggested && <span className="hint">✨ ditebak dari keterangan</span>}
               </div>
               <div className="chips">
-                {categories.map(k => {
+                {categoriesFor(mode).map(k => {
                   const t: Target = { kind: 'kategori', nama: k.nama }
                   return (
                     <button key={k.nama} type="button" className="chip" aria-pressed={sameTarget(target, t)} onClick={() => pick(t)}>
@@ -287,6 +291,7 @@ export function AddSheet({ data, history, initial, onSave, onDelete, onClose }: 
         <div className="sheet-footer">
           <button type="button" className="btn primary block" onClick={submit}>Simpan</button>
         </div>
+        </>)}
       </div>
     </div>
   )

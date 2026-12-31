@@ -9,6 +9,7 @@ HP / laptop ── app "Keuangan" (PWA) ──HTTPS──▶ Google Apps Script 
 ```
 
 - **Catat ±5 detik:** nominal lewat keypad (ada tombol `000`), kategori ditebak dari keterangan, lalu Simpan.
+- **Catat banyak sekaligus:** pilih **Banyak** di lembar Catat, tentukan satu tanggal, isi beberapa baris, lalu simpan semuanya sekali tekan.
 - **Rekap otomatis:** saldo per akun, total bulanan, per kategori, budget vs realisasi, tren 6 bulan.
 - **Utang-piutang per orang:** "bayarin teman" tidak tercampur dengan pengeluaran pribadi.
 - **Bisa offline:** catatan disimpan di perangkat dan dikirim otomatis saat online.
@@ -153,6 +154,7 @@ npx clasp update-deployment <deploymentId>
 cd web
 npm run dev     # server pengembangan
 npm run lint    # pemeriksaan kode (oxlint)
+npm test        # tes logika (bawaan Node, butuh Node 22.18+)
 npm run build   # cek tipe TypeScript + build produksi ke web/dist
 ```
 
