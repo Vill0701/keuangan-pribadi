@@ -557,6 +557,8 @@ button.row {
   bottom: calc(148px + env(safe-area-inset-bottom));
   left: 50%;
   z-index: 30;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   padding: 10px 16px;
   border-radius: 999px;
   background: var(--text);
@@ -1068,4 +1070,84 @@ table.data th {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+/* Mode "Banyak" */
+.segmented.two {
+  grid-template-columns: repeat(2, 1fr);
+  margin: 0;
+}
+
+.segmented.two button {
+  min-height: 36px;
+  padding: 0 16px;
+}
+
+.batch-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.batch-row {
+  margin-bottom: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.batch-row.invalid {
+  border-color: var(--bad-text);
+}
+
+.batch-line {
+  display: flex;
+  gap: 6px;
+}
+
+.batch-line + .batch-line {
+  margin-top: 6px;
+}
+
+.batch-line .input {
+  min-width: 0;
+}
+
+.batch-line .batch-amount {
+  flex: 0 0 7.5rem;
+  font-weight: 600;
+  text-align: right;
+}
+
+.batch-remove {
+  flex: none;
+  width: 36px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.batch-select {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 0.9rem;
+  text-overflow: ellipsis;
+}
+
+.batch-select.target {
+  flex-grow: 1.7;
+}
+
+.batch-totals {
+  margin: 6px 0;
+  color: var(--text-2);
+  font-size: 0.88rem;
+  text-align: center;
 }

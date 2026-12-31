@@ -4,7 +4,7 @@ import { computeBalances } from './lib/calc.ts'
 import { monthOf, todayIso } from './lib/format.ts'
 import { buildHistory } from './lib/suggest.ts'
 import {
-  applyQueue, deleteTransaction, pendingIds, saveTransaction, syncNow, useFinance, type FinanceState,
+  applyQueue, deleteTransaction, pendingIds, saveTransactions, syncNow, useFinance, type FinanceState,
 } from './store.ts'
 import { AddSheet } from './components/AddSheet.tsx'
 import { History } from './components/History.tsx'
@@ -61,10 +61,11 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  function handleSave(tx: Transaksi) {
-    saveTransaction(tx)
+  function handleSave(list: Transaksi[]) {
+    saveTransactions(list)
     setSheet(null)
-    setToast(state.demo || navigator.onLine ? 'Tersimpan ✓' : 'Tersimpan di perangkat, dikirim saat online')
+    const what = list.length > 1 ? `${list.length} transaksi tersimpan` : 'Tersimpan'
+    setToast(state.demo || navigator.onLine ? `${what} ✓` : `${what} di perangkat, dikirim saat online`)
   }
 
   function handleDelete(id: string) {
@@ -119,8 +120,8 @@ export default function App() {
       )}
 
       {sheet && (
-        <AddSheet data={data} history={history} initial={sheet.tx} onSave={handleSave} onDelete={handleDelete}
-          onClose={() => setSheet(null)} />
+        <AddSheet data={data} history={history} initial={sheet.tx} onSave={tx => handleSave([tx])} onSaveMany={handleSave}
+          onDelete={handleDelete} onClose={() => setSheet(null)} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
